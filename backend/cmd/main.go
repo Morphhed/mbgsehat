@@ -31,11 +31,15 @@ func main() {
 	db := database.NewPostgresConnection(host, port, user, password, dbname)
 	defer db.Close()
 
-	repo := repository.NewSensorRepository(db)
-	sensorHandler := handler.NewSensorHandler(repo)
+	sensorHandler := handler.NewSensorHandler(repository.NewSensorRepository(db))
+	reportHandler := handler.NewReportHandler(repository.NewReportRepository(db))
 
-	router := routes.SetupRoutes(sensorHandler)
+	// Buat satu router utama
+	mux := http.NewServeMux()
+
+	// Daftarkan semua routes ke mux utama
+	routes.SetupRoutes(mux, sensorHandler, reportHandler)
 
 	log.Printf("Nutri-Guard Backend server running on port %s...", appPort)
-	log.Fatal(http.ListenAndServe(":"+appPort, router))
+	log.Fatal(http.ListenAndServe(":"+appPort, mux)) // Hanya mengirim satu mux
 }

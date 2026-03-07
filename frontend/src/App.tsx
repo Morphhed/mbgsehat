@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import * as XLSX from 'xlsx';
 import jsPDF from 'jspdf';
 import 'jspdf-autotable';
+// Pastikan file ./types memiliki definisi: { temperature: number, humidity: number, gas_value: number, ph_value: number, status: string, timestamp: string }
 import type { SensorData } from './types';
 
 export default function App() {
@@ -12,32 +13,41 @@ export default function App() {
     city_name: '', district_name: '', food_type: '', food_qty: '', time_range: ''
   });
   
-  // BARU: State khusus untuk menampung file fisik
   const [photoMBG, setPhotoMBG] = useState<File | null>(null);
   const [photoSchool, setPhotoSchool] = useState<File | null>(null);
 
   const fetchSensorData = async () => {
     try {
       const res = await fetch('http://localhost:8080/api/sensor/latest');
-      if (res.ok) setSensor(await res.json());
-    } catch (err) { console.error(err); }
+      if (res.ok) {
+        const data = await res.json();
+        setSensor(data);
+      }
+    } catch (err) { 
+      console.error("Gagal mengambil data sensor:", err); 
+    }
   };
 
   const fetchReports = async () => {
     try {
       const res = await fetch('http://localhost:8080/api/report/all');
-      if (res.ok) setReports(await res.json() || []);
-    } catch (err) { console.error(err); }
+      if (res.ok) {
+        const data = await res.json();
+        setReports(data || []);
+      }
+    } catch (err) { 
+      console.error("Gagal mengambil laporan:", err); 
+    }
   };
 
   useEffect(() => {
     fetchSensorData();
     fetchReports();
+    // Polling data sensor setiap 2 detik
     const interval = setInterval(fetchSensorData, 2000);
     return () => clearInterval(interval);
   }, []);
 
-  // DIPERBARUI: Mengirim data menggunakan FormData (Multipart)
   const handleSaveReport = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!sensor) return alert('Data sensor belum tersedia!');
@@ -49,41 +59,44 @@ export default function App() {
     payload.append('food_qty', formData.food_qty);
     payload.append('time_range', formData.time_range);
     
-    // Data sensor real-time
+    // Data sensor real-time (sesuai reqData di report_handler.go)
     payload.append('gas_value', String(sensor.gas_value));
     payload.append('temperature', String(sensor.temperature));
     payload.append('ph_value', String(sensor.ph_value));
     payload.append('status', sensor.status);
 
-    // Memasukkan file foto jika ada
+    // File foto ditarik dari state
     if (photoMBG) payload.append('photo_mbg', photoMBG);
     if (photoSchool) payload.append('photo_school', photoSchool);
 
     try {
-      // Catatan: Saat pakai FormData, kita TIDAK boleh menset header 'Content-Type'. 
-      // Browser akan mengaturnya otomatis beserta batas multipart-nya.
       const res = await fetch('http://localhost:8080/api/report/save', {
         method: 'POST',
         body: payload
       });
       
+      const result = await res.json(); 
+      
       if (res.ok) {
-        alert('Laporan dan Foto berhasil disimpan!');
+        alert(result.message); // Menampilkan: "Laporan beserta foto berhasil disimpan!"
+        
+        // Reset form
         setFormData({ city_name: '', district_name: '', food_type: '', food_qty: '', time_range: '' });
-        // Reset kolom file
         setPhotoMBG(null);
         setPhotoSchool(null);
+        
         const fileInputs = document.querySelectorAll('input[type="file"]') as NodeListOf<HTMLInputElement>;
         fileInputs.forEach(input => input.value = '');
         
-        fetchReports(); // Refresh tabel
+        fetchReports(); // Segarkan tabel data
+      } else {
+        alert(`Gagal: ${result.message}`);
       }
     } catch (err) {
-      alert('Gagal menyimpan laporan');
+      alert('Terjadi kesalahan jaringan/server saat menyimpan laporan.');
     }
   };
 
-  // ... (Fungsi exportExcel dan exportPDF tetap sama) ...
   const exportExcel = () => {
     const ws = XLSX.utils.json_to_sheet(reports);
     const wb = XLSX.utils.book_new();
@@ -107,16 +120,22 @@ export default function App() {
     <div className="min-h-screen bg-gray-50 p-8 font-sans">
       <div className="max-w-6xl mx-auto space-y-8">
         
+        {/* DASHBOARD SENSOR REAL-TIME */}
         <div className="bg-white p-6 rounded-xl shadow-sm text-center">
           <h1 className="text-3xl font-extrabold text-emerald-600 mb-4">Nutri-Guard Box Dashboard</h1>
-          <div className="flex justify-center gap-6 text-lg font-bold">
+          <div className="flex justify-center gap-6 text-lg font-bold flex-wrap">
             <p>Suhu: <span className="text-orange-500">{sensor?.temperature || '--'} °C</span></p>
+            <p>Kelembapan: <span className="text-blue-500">{sensor?.humidity || '--'} %</span></p>
             <p>Gas: <span className="text-yellow-500">{sensor?.gas_value || '--'} PPM</span></p>
             <p>pH: <span className="text-purple-500">{sensor?.ph_value || '--'}</span></p>
             <p>Status: <span className={sensor?.status === 'BAHAYA' ? 'text-red-500' : 'text-green-500'}>{sensor?.status || 'Menunggu'}</span></p>
           </div>
+          {sensor?.timestamp && (
+            <p className="text-xs text-gray-400 mt-2">Update Terakhir: {sensor.timestamp}</p>
+          )}
         </div>
 
+        {/* FORM INPUT LAPORAN */}
         <div className="bg-white p-8 rounded-xl shadow-sm border border-gray-100">
           <h2 className="text-xl font-bold mb-4">Buat Laporan Baru</h2>
           <form onSubmit={handleSaveReport} className="grid grid-cols-2 gap-4">
@@ -126,7 +145,6 @@ export default function App() {
             <input required type="number" placeholder="Jumlah Makanan" className="border p-2 rounded" value={formData.food_qty} onChange={e => setFormData({...formData, food_qty: e.target.value})} />
             <input required placeholder="Rentang Waktu (Misal: 08:00 - 10:00)" className="border p-2 rounded" value={formData.time_range} onChange={e => setFormData({...formData, time_range: e.target.value})} />
             
-            {/* DIPERBARUI: Input File terhubung ke State */}
             <div className="col-span-2 flex gap-4 mt-2">
               <div className="w-1/2">
                 <label className="block text-sm text-gray-500 mb-1">Foto saat di MBG</label>
@@ -146,6 +164,7 @@ export default function App() {
           </form>
         </div>
 
+        {/* TABEL DATA LAPORAN */}
         <div className="bg-white p-8 rounded-xl shadow-sm border border-gray-100">
           <div className="flex justify-between items-center mb-6">
             <h2 className="text-xl font-bold">Log & Riwayat Laporan</h2>
@@ -156,33 +175,37 @@ export default function App() {
           </div>
           
           <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
+            <table className="w-full text-left border-collapse whitespace-nowrap">
               <thead>
                 <tr className="bg-gray-100 text-gray-600">
                   <th className="p-3 border-b">Tanggal & Waktu</th>
-                  <th className="p-3 border-b">Jenis Makanan</th>
+                  <th className="p-3 border-b">Lokasi (Kota/Daerah)</th>
+                  <th className="p-3 border-b">Makanan (Qty)</th>
                   <th className="p-3 border-b">Gas (PPM)</th>
                   <th className="p-3 border-b">Suhu (C)</th>
-                  <th className="p-3 border-b">PH (Ph)</th>
-                  <th className="p-3 border-b">Hasil Kelayakan</th>
+                  <th className="p-3 border-b">PH</th>
+                  <th className="p-3 border-b">Status</th>
                   <th className="p-3 border-b">Rentang Waktu</th>
                   <th className="p-3 border-b">Bukti Foto</th>
                 </tr>
               </thead>
               <tbody>
                 {reports.map((r, i) => (
-                  <tr key={i} className="hover:bg-gray-50">
-                    <td className="p-3 border-b">{new Date(r.created_at).toLocaleString('id-ID')}</td>
-                    <td className="p-3 border-b">{r.food_type}</td>
+                  <tr key={i} className="hover:bg-gray-50 text-sm">
+                    {/* Hati-hati: created_at dari backend formatnya string, mungkin perlu disesuaikan jika ingin format tanggal lokal */}
+                    <td className="p-3 border-b">{r.created_at ? new Date(r.created_at).toLocaleString('id-ID') : '-'}</td>
+                    <td className="p-3 border-b">{r.city_name} - {r.district_name}</td>
+                    <td className="p-3 border-b">{r.food_type} ({r.food_qty})</td>
                     <td className="p-3 border-b">{r.gas_value}</td>
                     <td className="p-3 border-b">{r.temperature}</td>
                     <td className="p-3 border-b">{r.ph_value}</td>
-                    <td className="p-3 border-b font-bold text-gray-700">{r.status}</td>
+                    <td className={`p-3 border-b font-bold ${r.status === 'BAHAYA' ? 'text-red-500' : 'text-green-600'}`}>
+                      {r.status}
+                    </td>
                     <td className="p-3 border-b">{r.time_range}</td>
-                    <td className="p-3 border-b text-sm text-blue-500">
-                       {/* Menampilkan link jika foto ada */}
-                       {r.photo_mbg && <a href={`http://localhost:8080/uploads/${r.photo_mbg}`} target="_blank" rel="noreferrer" className="block hover:underline">Foto MBG</a>}
-                       {r.photo_school && <a href={`http://localhost:8080/uploads/${r.photo_school}`} target="_blank" rel="noreferrer" className="block hover:underline">Foto Sekolah</a>}
+                    <td className="p-3 border-b text-blue-500">
+                       {r.photo_mbg && <a href={`http://localhost:8080/uploads/${r.photo_mbg}`} target="_blank" rel="noreferrer" className="block hover:underline">📷 MBG</a>}
+                       {r.photo_school && <a href={`http://localhost:8080/uploads/${r.photo_school}`} target="_blank" rel="noreferrer" className="block hover:underline">📷 Sekolah</a>}
                     </td>
                   </tr>
                 ))}
